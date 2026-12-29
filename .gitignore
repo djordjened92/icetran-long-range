@@ -1,0 +1,12 @@
+.DS_*
+*.log
+*.aux
+*.bbl
+*.blg
+*.out
+*.brf
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+.vscode/
+.backup*

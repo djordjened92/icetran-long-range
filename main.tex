@@ -1,0 +1,351 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\graphicspath{{figures/}}
+
+% IcETRAN header and footer, first page only
+\fancypagestyle{icetranfirstpage}{%
+  \fancyhf{}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\footrulewidth}{0pt}%
+  \fancyhead[C]{\footnotesize 14\textsuperscript{th} International Conference on Electrical, Electronics and Computer Engineering (IcETRAN), Bor Lake, 7-10 June 2027}%
+  \fancyfoot[L]{\footnotesize ISBN 978-86-6200-111-5 \textcopyright 2027 AM \& ETRAN\\
+    https://doi.org/10.69994/14Ic27XXX}%
+  \fancyfoot[R]{\footnotesize This work is licensed under CC BY-NC-ND 4.0 International\hspace{1em}%
+    \raisebox{-0.3\height}{\includegraphics[height=7mm]{cc_by_nc_nd}}}%
+}
+
+% The Word template uses "Keywords" instead of "Index Terms"
+\renewcommand{\IEEEkeywordsname}{Keywords}
+
+% Symmetric normalization: D^{-1/2} A D^{-1/2}, without and with self-loops
+\newcommand{\normadj}{D^{-\frac{1}{2}}AD^{-\frac{1}{2}}}
+\newcommand{\normadjn}{D_n^{-\frac{1}{2}}A_nD_n^{-\frac{1}{2}}}
+
+\begin{document}
+
+\title{An Overview of GCN-type Models for Long-Range Graph Propagation}
+
+% TODO: add the ORCID of the second author
+\author{\IEEEauthorblockN{Đorđe Nedeljković}
+\IEEEauthorblockA{Department of Signals and Systems \\
+School of electrical engineering, University of Belgrade \\
+Belgrade, Serbia \\
+djordjened92@gmail.com \\
+https://orcid.org/0009-0008-3791-6983}
+\and
+\IEEEauthorblockN{Predrag Tadić}
+\IEEEauthorblockA{Department of Signals and Systems \\
+School of electrical engineering, University of Belgrade \\
+Belgrade, Serbia \\
+ptadic@etf.rs \& ORCID}
+}
+
+\maketitle
+\thispagestyle{icetranfirstpage}
+
+\begin{abstract}
+% TODO: the abstract is unfinished in the Word document
+This
+\end{abstract}
+
+\begin{IEEEkeywords}
+long-range propagation, GCN, bottleneck
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+The propagation of information through graphs is the main mechanism behind many signal analysis methods, as well as learning on the node, edge, or graph level.
+Effective message passing through graphs deserves treatment as a research direction in itself, since it is the underlying paradigm of the whole MPNN (Message-Passing Neural Network) \cite{mpnn} family.
+Most GNN (Graph Neural Network) architectures --- nowadays the standard framework for learning on graphs --- employ the MPNN mechanism.
+The authors of a recent work \cite{echo} observed that solid benchmarks are needed to enable further progress in methodologies for overcoming the shortcomings of long-range propagation.
+Each MPNN layer expands the receptive field by one hop. The node pairs that can interact through an MPNN are therefore limited by the model depth.
+On graphs with a large diameter, this limitation is known as under-reaching \cite{underreaching}.
+On the other hand, architectures with a large number of message passing layers are known to be more exposed to over-squashing \cite{oversquashing}, over-smoothing \cite{oversmoothing} and vanishing gradients \cite{vanishing}.
+
+The synthetic ECHO dataset (ECHO-Synth) \cite{echo} is generated following several modalities of challenging graph structure. Each of them introduces topological bottlenecks in a different way.
+At the same time, the graphs are demanding in terms of their large diameter and the distance over which information must propagate.
+Nodes in a bottleneck region are crossing points of a large number of message pathways.
+Therefore, their feature embeddings must implicitly compress the attributes of a very large number of neighbors, together with information about the surrounding graph structure.
+These regions are the usual source of signal loss, especially in long-range interactions.
+This phenomenon is known as over-squashing \cite{oversquashing}.
+This paper presents the classical GCN (Graph Convolutional Network) \cite{gcn} models, which do not address the described challenges, as well as models designed to address long-range propagation by overcoming signal loss in bottleneck regions.
+
+\section{ECHO-Synth}
+
+The ECHO-Synth dataset \cite{echo} contains graphs with a diameter of at least seventeen hops across six topologies with different kinds of bottlenecks (Fig.~\ref{fig:echo}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{echo_topologies}
+\caption{Visualization of the ECHO-Synth topologies, using only 30 nodes per graph for simplicity. Different node colors represent variation in the initial random features. Figure adapted from \cite{echo}.}
+\label{fig:echo}
+\end{figure}
+
+The line is a simple baseline structure, but it is very restricted in terms of possible pathways between distant nodes.
+The authors stochastically add edges to other nodes 2--6 hops away.
+The ladder is based on two line graphs with cross-links.
+The grid topology is obtained from a 2D rectangular lattice refined by random edge pruning.
+This broken symmetry forces information to traverse suboptimal paths.
+The tree structure introduces a hierarchical organization of nodes, where branching nodes are single points of connection between layers.
+The caterpillar combines linear and hierarchical structures, with a dominant backbone and randomly attached peripheral nodes.
+The lobster continues in the same direction with one additional layer on the periphery, where leaves are connected to the backbone only through intermediate nodes.
+
+The authors generated seventy graphs for each combination of the six topologies and twenty-four graph diameters from the range [17, 40].
+Forty of them are assigned to the training set, fifteen to the validation set, and the remaining fifteen to the test set.
+This leads to a stratified split of the full ECHO-Synth dataset.
+
+The three tasks for GNN benchmarking are:
+\begin{itemize}
+\item Single Source Shortest Path (\textit{sssp}): for each of the initially sampled source nodes, it is necessary to predict the lengths of the shortest paths to all other nodes.
+\item Node Eccentricity (\textit{ecc}): this is also a node-level task, which requires predicting the length of the longest shortest path from the observed node to any other node.
+\item Graph Diameter (\textit{diam}): this graph-level task requires predicting the length of the longest shortest path between any two nodes of the graph.
+\end{itemize}
+
+\section{GCN Models}
+
+\subsection{Preliminaries}
+
+Let $G=(V,E)$ be a graph with $n=|V|$ nodes, adjacency matrix $A\in\{0,1\}^{n\times n}$ and node features $X\in R^{n\times d}$, where $d$ is the length of the feature embedding.
+We write $N(v)$ for the neighborhood of node $v$, $H^{(l)}\in R^{n\times d_l}$ for the node representations at layer $l$ (with initial $H^{(0)}=X$ or a linear projection of it), and $h_v^{(l)}$ for the row of node $v$.
+
+\subsection{MPNN}
+
+At each layer, every node $v$ computes a message from each neighbor \eqref{eq:mpnn-message}, aggregates these messages with a permutation-invariant operator \eqref{eq:mpnn-aggregate}, and updates its own representation \eqref{eq:mpnn-update}:
+\begin{equation}
+m_{u\to v}^{(l)}=\psi^{(l)}\left(h_v^{(l)},h_u^{(l)},e_{uv}\right),\; u\in N(v),
+\label{eq:mpnn-message}
+\end{equation}
+\begin{equation}
+m_v^{(l)}=\bigoplus m_{u\to v}^{(l)},\; u\in N(v),
+\label{eq:mpnn-aggregate}
+\end{equation}
+\begin{equation}
+h_v^{(l+1)}=\phi^{(l)}\left(h_v^{(l)},m_v^{(l)}\right),
+\label{eq:mpnn-update}
+\end{equation}
+where $\psi^{(l)}$ is a learnable message function, $e_{uv}$ are optional edge features, $\bigoplus$ is a permutation-invariant aggregator (the usual choices are \textit{sum}, \textit{mean} or \textit{max}), and $\phi^{(l)}$ is a learnable update function.
+
+\subsection{GCN}
+
+\subsubsection{Message Passing}
+
+At the node level, GCN \cite{gcn} is an MPNN with a degree-normalized linear message and sum aggregation over the neighborhood $u\in\{N(v)\cup\{v\}\}$, including the target node ($v$) itself. With the non-linear update applied at the end, one GCN layer is defined as:
+\begin{equation}
+h_v^{(l+1)}=\sigma\left(\sum_u\frac{W^{(l)T}h_u^{(l)}}{\sqrt{d_vd_u}}\right),
+\label{eq:gcn-node}
+\end{equation}
+where the degree of node $v$ is given as:
+\begin{equation}
+d_v=1+|N(v)|.
+\label{eq:degree}
+\end{equation}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\columnwidth]{gcn_layer}
+\caption{One GCN layer. (a) Grey nodes do not contribute to messaging since they are 2 hops away. (b) Each node in $\{N(v)\cup\{v\}\}$ sends the message $c_{vu}W^{(l)T}h_u^{(l)}$ with $c_{vu}=\frac{1}{\sqrt{d_vd_u}}$.}
+\label{fig:gcn}
+\end{figure}
+
+In the MPNN notation, the message function is $\psi(h_v,h_u)=\frac{W^{(l)T}h_u}{\sqrt{d_vd_u}}$, the aggregation is \textit{sum}, and the update function is the ReLU activation $\phi(h_v,m_v)=\sigma(m_v)$. If we stack \eqref{eq:gcn-node} for all nodes as rows, we obtain the matrix form of the GCN model:
+\begin{equation}
+H^{(l+1)}=\sigma\left(\normadjn H^{(l)}W^{(l)}\right).
+\label{eq:gcn-matrix}
+\end{equation}
+$A$ denotes the adjacency matrix, which is a binary matrix with value 1 at the positions where the row and column define a pair of directly connected nodes.
+In the simple case of an undirected graph, the adjacency matrix is symmetric.
+$D$ denotes the diagonal degree matrix.
+It is obtained by summing the matrix $A$ over columns (for an undirected graph, this is identical to summing over rows).
+Note that in \eqref{eq:gcn-matrix} the adjacency and degree matrices contain self-loops, so they are effectively $A_n=A+I$ and $D_n=D+I$.
+
+\subsubsection{Spectral Aspect of GCN}
+
+In graph theory, the matrix defined in \eqref{eq:laplacian} is known as the normalized graph Laplacian matrix.
+\begin{equation}
+L=I-\normadj
+\label{eq:laplacian}
+\end{equation}
+Note that the matrices $A$ and $D$ in the original Laplacian are without self-loops.
+The Laplacian operator, applied to the matrix $X$, describes how much the features of each node deviate from its neighborhood.
+This symmetric positive semidefinite matrix has an eigendecomposition of the form $U\Lambda U^T$.
+$U$ is an orthogonal matrix of stacked eigenvectors ($U^TU=I$) and $\Lambda$ is a diagonal matrix of the corresponding eigenvalues.
+The convolution in the graph domain of the signal $X_i$ (the feature of node $v_i$) with the filter $g_\gamma(\Lambda)$ is defined in \eqref{eq:spectral-conv}.
+\begin{equation}
+g_\gamma(\Lambda)*X_i=Ug_\gamma(\Lambda)U^TX_i
+\label{eq:spectral-conv}
+\end{equation}
+The filter $g_\gamma(\Lambda)$ is a diagonal matrix with coefficients that show how much each eigenvalue from the matrix $\Lambda$ is amplified by applying this filter.
+Reading \eqref{eq:spectral-conv} from right to left, the signal $X_i$ is first projected onto the Laplacian eigenbasis ($U^TX_i$), each spectral component is then reweighted by the filter coefficients in $g_\gamma(\Lambda)=\mathit{diag}(\gamma)$, and the result is mapped back to the node domain ($U$).
+The GCN authors \cite{gcn} suggest that a general graph convolution can be approximated by a $K$-th order polynomial of the Laplacian as:
+\begin{equation}
+\begin{split}
+Ug_\theta(\Lambda)U^TX_i&\approx U\left(\sum_{k=0}^{K}\theta_k\Lambda^k\right)U^TX_i\\
+&=\left(\sum_{k=0}^{K}\theta_kL^k\right)X_i.
+\end{split}
+\label{eq:polynomial}
+\end{equation}
+The vector $\theta\in R^{K+1}$ contains learnable polynomial coefficients.
+The vanilla GCN that the authors suggest sets $K=1$, $\theta_0=2\theta$, $\theta_1=-\theta$.
+Therefore, the convolution operation takes the form $\theta\left(I+\normadj\right)X_i$ and behaves as a low-pass filter in the graph spectral domain.
+Finally, applying the renormalization trick, the authors replace the matrix $\left(I+\normadj\right)$ with the normalized version:
+\begin{equation}
+\normadjn=\left(D+I\right)^{-\frac{1}{2}}\left(A+I\right)\left(D+I\right)^{-\frac{1}{2}}.
+\label{eq:renormalization}
+\end{equation}
+This is the form of the Graph Convolutional Layer already presented in \eqref{eq:gcn-matrix}.
+Stacking layers of this type has the effect of repeatedly applying low-pass filters, which suppresses high-frequency differences between the representations of neighboring nodes.
+This effect of making node features gradually indistinguishable is known as over-smoothing.
+
+Using the normalized Laplacian of the self-looped graph, $L_n=I-\normadjn$, the authors of SGC \cite{sgc} show that stacking $L$ Graph Convolutional Layers effectively applies a polynomial filter of order $L$ of the form $\sum_{l=0}^{L}\theta_lL_n^l$, with fixed coefficients $\theta_l$.
+This limitation of GCN expressiveness contributes to the over-smoothing effect.
+Therefore, the application of GCN is usually constrained to a low number of layers.
+
+\subsection{GCNII}
+
+GCNII \cite{gcnii} is an attempt to overcome over-smoothing and enable deeper GCN architectures.
+Using the previously defined feature transformation matrix $P_n=\normadjn$, the GCNII layer can be expressed as:
+\begin{equation}
+\begin{split}
+H^{(l+1)}=\sigma\Big(&\left((1-\alpha_l)P_nH^{(l)}+\alpha_lH^{(0)}\right)\\
+&\left((1-\beta_l)I+\beta_lW^{(l)}\right)\Big).
+\end{split}
+\label{eq:gcnii}
+\end{equation}
+
+The first part of expression \eqref{eq:gcnii} keeps a constant connection with the initial node features $H^{(0)}$ across the neural network layers.
+This mechanism is called Initial Residual Connection.
+The authors took inspiration for this skip connection from the well-known ResNet \cite{resnet} architecture.
+The hyperparameter $\alpha_l$ ensures that the final node representation retains at least a fraction $\alpha_l$ of the initial features, regardless of the number of layers.
+
+The other part of \eqref{eq:gcnii} is the Identity Mapping mechanism, also introduced in ResNet.
+It is motivated by the goal that a deep version of the model should perform at least as well as its shallow counterpart.
+The authors of \cite{infoloss} show that stacking $K$ GCN layers leads to information loss, because the node features converge to a subspace.
+The rate of convergence ($s^K$) depends on the maximum singular value ($s$) of the weight matrices.
+By blending the weight matrix $W^{(l)}$ with the identity matrix, GCNII forces the maximum singular value to be high (close to 1) and thus prevents information loss throughout the layers.
+
+The authors of GCNII prove that their convolutional layer is not restricted to fixed coefficients $\theta_l$ in spectral filtering, unlike the GCN layer.
+As they claim, this enables the distribution of the converged node features to contain information from both the initial features and the graph structure.
+
+\subsection{Dynamically Rewired Message Passing (DRew)}
+
+Message propagation of the MPNN type is limited in long-range and global graph tasks, because nodes interact only with their direct neighborhood.
+Distant nodes can communicate only through the intermediate subgraphs.
+A single node communicates with neighbors $k$ hops away through an exponential number of messages passed through fixed-size node representations.
+Combined with topological bottlenecks in the graph, this becomes favorable ground for over-squashing.
+The traditional approach to this kind of problem, known as rewiring, is to add artificial edges between nodes that are not initially connected.
+Adding shortcut connections over multiple hops in each layer is a local form of rewiring.
+The other extreme, a global form, is the graph Transformer, where an attention weight is assigned to each node pair, and hence the input graph is transformed into a complete graph.
+
+The local form of rewiring is applied in the rewired MPNN model in a static way.
+Any pair of nodes in the input graph can be connected with an additional edge, based on some thresholding logic.
+This augmented structure is then kept throughout all layers.
+Enabling distant nodes to interact directly at each layer destroys most of the inductive bias that is based on the initial distances between nodes.
+This method increases the total computational demand and prevents nodes that are closer in the input graph from having priority in the order of message exchange.
+
+DRew \cite{drew} introduces dynamically rewired message passing.
+To describe this approach in more detail, let us first express the MPNN aggregation and update rules of layer $l$ in a simpler form than in \eqref{eq:mpnn-message}--\eqref{eq:mpnn-update}, where the message depends only on the representation of the neighbor:
+\begin{equation}
+a_i^{(l)}=\bigoplus\psi^{(l)}\left(h_j^{(l)}\right),\; j\in N_1(i),
+\label{eq:simple-aggregate}
+\end{equation}
+\begin{equation}
+h_i^{(l+1)}=\phi^{(l)}\left(h_i^{(l)},a_i^{(l)}\right).
+\label{eq:simple-update}
+\end{equation}
+
+$N_1(i)$ is the 1-hop neighborhood of node $i$. DRew extends the connectivity of the target node $i$ with every new layer.
+Once processing reaches layer $l$, every node $i$ gets an additional set of edges with all nodes in $N_{l+1}(i)$, its $(l+1)$-hop neighborhood.
+Therefore, the target node receives messages from the neighborhoods at hops in the range $[1,l+1]$, as shown in \eqref{eq:drew-aggregate} and \eqref{eq:drew-update}.
+In an MPNN, a distance of $r$ hops between nodes means a delay of $r$ steps in their communication.
+A statically rewired MPNN enables their instant interaction in all layers.
+DRew introduces their direct communication in layer $r-1$, while before that they exchange messages through intermediate nodes.
+\begin{equation}
+a_{i,k}^{(l)}=\bigoplus\psi_k^{(l)}\left(h_j^{(l)}\right),\; j\in N_k(i),\; 1\le k\le l+1,
+\label{eq:drew-aggregate}
+\end{equation}
+\begin{equation}
+h_i^{(l+1)}=\phi^{(l)}\left(h_i^{(l)},a_{i,1}^{(l)},\ldots,a_{i,l+1}^{(l)}\right).
+\label{eq:drew-update}
+\end{equation}
+Notice in \eqref{eq:drew-update} that the update function at each layer considers all hops available so far.
+
+DRew keeps the inductive bias of the initial graph topology by gradually adding edges to the graph at the proper distance.
+Thus, instead of message passing on a static graph (the original or the rewired one), dynamic rewiring yields a series of graphs.
+
+$\nu$DRew \cite{drew} introduces a delay mechanism into message passing.
+The state of node $j$ in \eqref{eq:drew-aggregate} does not necessarily need to be from the latest layer.
+It can be from one of the previous layers, which can be interpreted as a delay of the message from node $j$ to node $i$.
+The delay for neighbors at a distance of $k$ hops is defined as $\tau_\nu(k)=\max(0,k-\nu)$, where $\nu$ is a hyperparameter.
+The generalized version of DRew has the form:
+\begin{equation}
+\begin{split}
+a_{i,k}^{(l)}&=\bigoplus\psi_k^{(l)}\left(h_j^{(l-\tau_\nu(k))}\right),\\
+&\qquad j\in N_k(i),\; 1\le k\le l+1,
+\end{split}
+\label{eq:vdrew-aggregate}
+\end{equation}
+\begin{equation}
+h_i^{(l+1)}=\phi^{(l)}\left(h_i^{(l)},a_{i,1}^{(l)},\ldots,a_{i,l+1}^{(l)}\right).
+\label{eq:vdrew-update}
+\end{equation}
+One extreme is when $\nu$ is infinite, which gives the original form of DRew with no delay, presented in \eqref{eq:drew-aggregate} and \eqref{eq:drew-update}.
+The other is $\nu=1$, where the delay for every neighbor $j$ at a distance of $k$ hops is $k-1$.
+This means that the representation of node $j$ propagated to node $i$ in layer $l$ always comes from $k-1$ layers earlier, i.e., from layer $l-k+1$.
+A visualization of MPNN, DRew and the delayed version of DRew is shown in Fig.~\ref{fig:drew}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\columnwidth]{drew}
+\caption{Information flow from a source node (filled) across layers 0, 1, 2. (a) In a classical MPNN, each layer only aggregates from 1-hop neighbors. (b) DRew dynamically rewires the graph: at layer $l$, a node also aggregates directly from nodes up to $l+1$ hops away. (c) $\nu$DRew additionally introduces a delay, so that messages from more distant nodes use representations from earlier layers. Figure adapted from \cite{drew}.}
+\label{fig:drew}
+\end{figure}
+
+\subsection{Graph Hierarchical Recurrence (GHR)}
+
+The GHR \cite{ghr} approach combines a hierarchical graph structure with a recurrent message passing graph neural network.
+This method can be characterized as a framework rather than a specific architecture.
+
+To address the challenge of long-distance communication, the authors suggest parallel message passing through a coarsened version of the graph.
+They apply pooling to the input graph using a chosen clustering algorithm and implement a pooling map, where all nodes of a specific cluster are represented by one node in the coarsened version.
+The coarsened graph has an edge between two nodes if there is at least one edge between any pair of nodes in the corresponding clusters.
+In general, the number of pooling steps (the number of hierarchy levels) can be arbitrary.
+GHR employs two levels: the original graph is the lower one (all related attributes of this graph have L in the subscript), and the coarsened graph is the higher one (with H in the subscript).
+
+The recurrence mechanism replaces the layers in a message passing backbone.
+The authors show that this mechanism enables out-of-range (OOR) generalization, where the model achieves good performance at inference time even on interaction distances longer than those experienced during training.
+
+The core of the framework is the global recurrent step, illustrated in Fig.~\ref{fig:ghr}.
+It consists of two nested recurrent updates that exchange information between the levels: each of the $T_H$ updates on the coarsened graph is followed by $T_L$ updates on the original graph.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.8\textwidth]{ghr_global_recurrent_step}
+\caption{Global recurrent step $\mathcal{R}_W$ of GHR. The states of the original graph $G_L$ are pooled to the coarsened graph $G_H$, where the high-level update $\mathcal{R}_{H,W_H}$ is applied. The result is unpooled back to $G_L$, where the low-level update $\mathcal{R}_{L,W_L}$ is applied $T_L$ times. This cycle is repeated $T_H$ times with shared weights, and the step returns the final states of both levels, $g_L^{(T_H,T_L)}$ and $g_H^{(T_H)}$. Colored edges show how information from the source node (green) spreads through the two graphs. Figure reproduced from \cite{ghr}, licensed under CC BY 4.0.}
+\label{fig:ghr}
+\end{figure*}
+
+\begin{thebibliography}{00}
+\bibitem{mpnn} J. Gilmer, S. S. Schoenholz, P. F. Riley, O. Vinyals, and G. E. Dahl, ``Neural message passing for quantum chemistry,'' in Proc. 34th Int. Conf. Mach. Learn. (ICML), PMLR vol. 70, 2017, pp. 1263--1272.
+\bibitem{echo} L. Miglior, M. Tolloso, A. Gravina, and D. Bacciu, ``Can you hear me now? A benchmark for long-range graph propagation,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2026.
+\bibitem{underreaching} P. Barceló et al., ``The logical expressiveness of graph neural networks,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2020.
+\bibitem{oversquashing} U. Alon and E. Yahav, ``On the bottleneck of graph neural networks and its practical implications,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2021.
+\bibitem{oversmoothing} C. Cai and Y. Wang, ``A note on over-smoothing for graph neural networks,'' arXiv preprint arXiv:2006.13318, 2020.
+\bibitem{vanishing} Á. Arroyo et al., ``On vanishing gradients, over-smoothing, and over-squashing in GNNs: Bridging recurrent and graph learning,'' in Proc. 39th Conf. Neural Inf. Process. Syst. (NeurIPS), 2025.
+\bibitem{gcn} T. N. Kipf and M. Welling, ``Semi-supervised classification with graph convolutional networks,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2017.
+\bibitem{sgc} F. Wu et al., ``Simplifying graph convolutional networks,'' in Proc. 36th Int. Conf. Mach. Learn. (ICML), PMLR vol. 97, 2019, pp. 6861--6871.
+\bibitem{gcnii} M. Chen, Z. Wei, Z. Huang, B. Ding, and Y. Li, ``Simple and deep graph convolutional networks,'' in Proc. 37th Int. Conf. Mach. Learn. (ICML), PMLR vol. 119, 2020, pp. 1725--1735.
+\bibitem{resnet} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in Proc. IEEE Conf. Comput. Vis. Pattern Recognit. (CVPR), 2016, pp. 770--778.
+\bibitem{infoloss} K. Oono and T. Suzuki, ``Graph neural networks exponentially lose expressive power for node classification,'' in Proc. Int. Conf. Learn. Represent. (ICLR), 2020.
+\bibitem{drew} B. Gutteridge, X. Dong, M. M. Bronstein, and F. Di Giovanni, ``DRew: Dynamically rewired message passing with delay,'' in Proc. 40th Int. Conf. Mach. Learn. (ICML), PMLR vol. 202, 2023, pp. 12252--12267.
+\bibitem{ghr} S. Carotti et al., ``Graph hierarchical recurrence for long-range generalization,'' arXiv preprint arXiv:2605.18387, 2026.
+\end{thebibliography}
+
+\end{document}
