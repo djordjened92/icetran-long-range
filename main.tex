@@ -4,6 +4,7 @@
 \usepackage[T1]{fontenc}
 \usepackage{cite}
 \usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algpseudocode}
 \usepackage{graphicx}
 \usepackage{textcomp}
 \usepackage{xcolor}
@@ -52,8 +53,7 @@ ptadic@etf.rs \& ORCID}
 \thispagestyle{icetranfirstpage}
 
 \begin{abstract}
-% TODO: the abstract is unfinished in the Word document
-This
+Message-passing graph neural networks exchange information only between neighboring nodes, which makes learning on graphs with distant interactions difficult. Deeper models reach further, but they are exposed to over-smoothing, over-squashing and vanishing gradients. This paper gives an overview of models based on or related to the Graph Convolutional Network (GCN) from the perspective of long-range propagation. We describe GCN in its message-passing and spectral forms, GCNII, which mitigates over-smoothing, Dynamically Rewired Message Passing (DRew), and Graph Hierarchical Recurrence (GHR), using a common notation where possible. We then compare their published results on the ECHO-Synth benchmark, which consists of three shortest-path-based tasks on graphs with large diameters and topological bottlenecks. DRew and GHR with a GCN backbone achieve a lower error than GCN and GCNII in all three tasks, while GCNII clearly improves on GCN only in graph diameter prediction.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -331,6 +331,86 @@ It consists of two nested recurrent updates that exchange information between th
 \caption{Global recurrent step $\mathcal{R}_W$ of GHR. The states of the original graph $G_L$ are pooled to the coarsened graph $G_H$, where the high-level update $\mathcal{R}_{H,W_H}$ is applied. The result is unpooled back to $G_L$, where the low-level update $\mathcal{R}_{L,W_L}$ is applied $T_L$ times. This cycle is repeated $T_H$ times with shared weights, and the step returns the final states of both levels, $g_L^{(T_H,T_L)}$ and $g_H^{(T_H)}$. Colored edges show how information from the source node (green) spreads through the two graphs. Figure reproduced from \cite{ghr}, licensed under CC BY 4.0.}
 \label{fig:ghr}
 \end{figure*}
+
+The global recurrent step $\mathcal{R}_W$ consists of the nested high-level recurrent step $\mathcal{R}_{H,W_H}$ and low-level recurrent step $\mathcal{R}_{L,W_L}$.
+The complete procedure is given in Fig.~\ref{fig:ghr-algorithm}, where $h_H^{(r-1)}$ and $h_L^{(r-1)}$ are the hidden states of the two levels produced by the previous global recurrent step.
+The two updates are defined as:
+\begin{equation}
+\begin{split}
+&\mathcal{R}_{H,W_H}(g_H,g_L)=g_H\\
+&\quad+\mathrm{MP}_{W_H}\left(\hat{g}_H+\mathrm{Pool}(\hat{g}_L),e_H\right),
+\end{split}
+\label{eq:ghr-high}
+\end{equation}
+\begin{equation}
+\begin{split}
+&\mathcal{R}_{L,W_L}(g_H,g_L)=g_L\\
+&\quad+\mathrm{MP}_{W_L'}\left(f_L+\hat{g}_L+W_L''\,\mathrm{Unpool}(g_H),e_L\right),
+\end{split}
+\label{eq:ghr-low}
+\end{equation}
+where $\mathrm{MP}$ is a message passing layer of an arbitrary type (e.g., GCN), $f_L$ are the encoded input node features, $e_L$ and $e_H$ are the encoded edge features of the two graphs, and $W_L=(W_L',W_L'')$ and $W_H$ are learnable weights. $\hat{g}=\mathrm{RMSNorm}(g)$ denotes the normalized state, which keeps the feature magnitudes stable.
+$\mathrm{Pool}$ aggregates the states of the nodes in each cluster, while $\mathrm{Unpool}$ passes the state of a cluster back to its nodes.
+In \eqref{eq:ghr-low}, the state of the coarsened graph is only added to the input of the message passing layer, so the node-level information of the original graph is preserved.
+The total number of high-level recurrent steps is $T_H$.
+For each of these steps, the low-level recurrence is performed $T_L$ times.
+
+% IEEEtran: algorithms go inside a figure environment, not an algorithm float
+\begin{figure}[htbp]
+\hrule\vspace{4pt}
+\begin{algorithmic}[1]
+\State Initialize $g_H\gets h_H^{(r-1)}$, $g_L\gets h_L^{(r-1)}$
+\For{$t_H=1$ to $T_H$}
+  \State $g_H\gets\mathcal{R}_{H,W_H}(g_H,g_L)$
+  \For{$t_L=1$ to $T_L$}
+    \State $g_L\gets\mathcal{R}_{L,W_L}(g_H,g_L)$
+  \EndFor
+\EndFor
+\State \Return $(g_L,g_H)$
+\end{algorithmic}
+\vspace{4pt}\hrule
+\caption{Algorithm of the global recurrent step $\mathcal{R}_W$ of GHR. The algorithm is reproduced from \cite{ghr}, licensed under CC BY 4.0.}
+\label{fig:ghr-algorithm}
+\end{figure}
+
+Unlike in some previous hierarchical approaches, the unpooling does not replace the original node representation with the coarsened one.
+Instead, the high-level state contributes additively, as shown in the second term of \eqref{eq:ghr-low}.
+Moreover, the low-level update also includes the encoded original node features $f_L$, which resembles the initial residual connection in GCNII.
+The authors claim that the state of the original graph is thus preserved across the recurrence iterations.
+
+\section{Results}
+
+Table~\ref{tab:echo-results} shows the results of the presented models on the three ECHO-Synth tasks, as reported by the authors of the benchmark \cite{echo}, and of GHR with the GCN backbone (GHR-GCN), as reported in \cite{ghr}.
+The metric is the mean absolute error (MAE) on the test set.
+
+\begin{table}[htbp]
+\caption{Test MAE (Mean $\pm$ Standard Deviation) on ECHO-Synth}
+\label{tab:echo-results}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Model} & \textbf{\textit{sssp}} $\downarrow$ & \textbf{\textit{ecc}} $\downarrow$ & \textbf{\textit{diam}} $\downarrow$ \\
+\hline
+GCN \cite{gcn} & $2.102\pm0.094$ & $5.233\pm0.034$ & $3.832\pm0.262$ \\
+\hline
+GCNII \cite{gcnii} & $2.128\pm0.429$ & $5.241\pm0.030$ & $2.005\pm0.093$ \\
+\hline
+DRew \cite{drew} & $1.279\pm0.011$ & $\mathbf{4.651}\pm0.020$ & $\mathbf{1.243}\pm0.047$ \\
+\hline
+GHR-GCN \cite{ghr}$^{\mathrm{a}}$ & $\mathbf{0.759}\pm0.032$ & $4.815\pm0.242$ & $1.789\pm0.138$ \\
+\hline
+\multicolumn{4}{l}{Lower is better; the best result per task is in bold.} \\
+\multicolumn{4}{l}{Values are from \cite{echo}, except $^{\mathrm{a}}$ from \cite{ghr}.}
+\end{tabular}
+\end{table}
+
+GCNII clearly improves on GCN only in the \textit{diam} task, while the two models perform similarly in \textit{sssp} and \textit{ecc}.
+This suggests that mitigating over-smoothing alone is not sufficient for long-range propagation.
+The models designed for long-range interactions, DRew and GHR-GCN, achieve a lower error than both GCN and GCNII in all three tasks.
+DRew has the lowest error in \textit{ecc} and \textit{diam}, although its advantage over GHR-GCN in \textit{ecc} is within one standard deviation of the GHR-GCN result.
+GHR-GCN has the lowest error in \textit{sssp}.
+The reported DRew configurations do not employ the delay mechanism in any of the three tasks \cite{echo}, so they correspond to \eqref{eq:drew-aggregate} and \eqref{eq:drew-update}.
 
 \begin{thebibliography}{00}
 \bibitem{mpnn} J. Gilmer, S. S. Schoenholz, P. F. Riley, O. Vinyals, and G. E. Dahl, ``Neural message passing for quantum chemistry,'' in Proc. 34th Int. Conf. Mach. Learn. (ICML), PMLR vol. 70, 2017, pp. 1263--1272.
